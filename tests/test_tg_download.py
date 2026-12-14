@@ -1,7 +1,11 @@
 """Большие файлы через MTProto: настройки, прокси, скачивание."""
 import asyncio
+import sqlite3
+from contextlib import closing
 
 import pytest
+from telethon import TelegramClient
+from telethon.sessions import SQLiteSession
 
 from config import settings
 from core import tg_download
@@ -45,3 +49,40 @@ def test_download_big_uses_message_id(monkeypatch, tmp_path):
     dest = str(tmp_path / "v.mp4")
     assert asyncio.run(tg_download.download_big(77, dest)) == dest
     assert open(dest, "rb").read() == b"video"
+
+
+def test_mtproto_connects_with_existing_session_locked(monkeypatch, tmp_path):
+    session_file = tmp_path / "mtproto_bot.session"
+    SQLiteSession(str(session_file)).close()
+    monkeypatch.setattr(settings, "data_dir", str(tmp_path))
+    monkeypatch.setattr(settings, "telegram_api_id", "12345")
+    monkeypatch.setattr(settings, "telegram_api_hash", "test-hash")
+    monkeypatch.setattr(settings, "telegram_proxy", "")
+    monkeypatch.setattr(settings, "bot_token", "test-token")
+    monkeypatch.setattr(tg_download, "_client", None)
+    starts = []
+
+    async def start(client, *, bot_token):
+        assert bot_token == "test-token"
+        starts.append(client)
+
+    connected = False
+
+    def is_connected(client):
+        return connected
+
+    monkeypatch.setattr(TelegramClient, "start", start)
+    monkeypatch.setattr(TelegramClient, "is_connected", is_connected)
+
+    async def check_client():
+        nonlocal connected
+        client = await tg_download._get_client()
+        connected = True
+        assert await tg_download._get_client() is client
+        connected = False
+        assert await tg_download._get_client() is client
+        assert starts == [client, client]
+
+    with closing(sqlite3.connect(session_file)) as writer:
+        writer.execute("BEGIN EXCLUSIVE")
+        asyncio.run(check_client())

@@ -46,20 +46,23 @@ def telethon_proxy(url: str) -> Optional[dict]:
 async def _get_client():
     global _client
     async with _lock:
-        if _client is None or not _client.is_connected():
+        client = _client
+        if client is None:
             from telethon import TelegramClient  # только если включено
+            from telethon.sessions import MemorySession
 
             client = TelegramClient(
-                str(settings.data_path / "mtproto_bot"),  # ключ сессии, чтобы не входить каждый раз
+                MemorySession(),  # сессия живёт в процессе бота, авторизация по токену
                 int(settings.telegram_api_id),
                 settings.telegram_api_hash.strip(),
                 proxy=telethon_proxy(settings.telegram_proxy),
                 receive_updates=False,  # сообщения получает aiogram, здесь только скачивание
             )
+        if _client is None or not client.is_connected():
             await client.start(bot_token=settings.bot_token)
             _client = client
             logger.info("MTProto-клиент подключён")
-    return _client
+        return client
 
 
 async def download_big(message_id: int, dest: str, on_progress: Optional[Callable[[int, int], None]] = None) -> str:
